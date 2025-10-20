@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Horror: Apocalypse 🧟</title>
+<style>
+  :root{--fg:#e8e6df;--bg:#0b0b0d;--accent:#c0392b}
+  html,body{
+    height:100%;
+    margin:0;
+    background:radial-gradient(circle at 30% 30%, #181818 0%, #050505 45%, #000 100%);
+    color:var(--fg);
+    font-family:Inter, system-ui, sans-serif;
+    overflow:hidden;
+  }
+  .wrap{display:flex;gap:20px;align-items:flex-start;padding:18px}
+  canvas{
+    background: radial-gradient(circle at center, #0f0f11 0%, #070708 80%);
+    border-radius:12px;
+    box-shadow:0 0 30px rgba(255,0,0,.15), 0 8px 40px rgba(0,0,0,.8);
+    transition:transform .1s;
+  }
+  .ui{width:320px;max-width:40vw}
+  h1{margin:0 0 6px;font-size:20px;animation:pulseText 2s infinite alternate;}
+  @keyframes pulseText{from{color:#e74c3c}to{color:#f5e0d3}}
+  p{margin:8px 0 12px;color:#bdb9b2;font-size:14px}
+  .panel{
+    background:rgba(255,255,255,0.05);
+    padding:12px;
+    border-radius:10px;
+    backdrop-filter:blur(3px);
+  }
+  .stat{
+    display:flex;
+    justify-content:space-between;
+    padding:6px 0;
+    border-bottom:1px dashed rgba(255,255,255,0.07)
+  }
+  .btn{
+    display:inline-block;
+    padding:8px 12px;
+    border-radius:8px;
+    background:var(--accent);
+    color:white;
+    text-decoration:none;
+    cursor:pointer;
+    margin-top:10px;
+    transition:.2s;
+    box-shadow:0 0 10px rgba(192,57,43,.4)
+  }
+  .btn:hover{
+    background:#e74c3c;
+    transform:scale(1.07);
+    box-shadow:0 0 20px rgba(231,76,60,.7)
+  }
+  .hint{font-size:13px;color:#d1cfc8}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <canvas id="game" width="900" height="600"></canvas>
+  <div class="ui">
+    <h1>Horror: Apocalypse 🧟</h1>
+    <div class="panel">
+      <p>Survive the zombie waves. Shoot fast, move smart — chaos never sleeps!</p>
+      <div class="stat"><strong>Score</strong><span id="score">0</span></div>
+      <div class="stat"><strong>Health</strong><span id="hp">100</span></div>
+      <div class="stat"><strong>Ammo</strong><span id="ammo">20</span></div>
+      <div class="stat"><strong>Wave</strong><span id="wave">1</span></div>
+      <div class="stat"><strong>Zombies</strong><span id="zcount">0</span></div>
+      <div style="margin-top:8px"><button id="start" class="btn">Start / Restart</button></div>
+      <div style="margin-top:8px" class="hint">
+        Controls: WASD / Arrows = move, Mouse = aim, Click = shoot, R = reload, Space = dash ⚡
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+window.onload = () => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  let W = canvas.width, H = canvas.height;
+
+  const scoreEl = document.getElementById('score');
+  const hpEl = document.getElementById('hp');
+  const ammoEl = document.getElementById('ammo');
+  const waveEl = document.getElementById('wave');
+  const zcountEl = document.getElementById('zcount');
+  const startBtn = document.getElementById('start');
+
+  let keys={}, mouse={x:0,y:0,down:false};
+  let player=null, bullets=[], enemies=[], pickups=[], particles=[];
+  let score=0, wave=1, zombiesToSpawn=5, spawnTimer=0, spawnInterval=900, lastTime=0;
+  let running=false, gameOver=false;
+  let dashCooldown=0, recoil=0;
+  let backgroundPulse = 0;
+
+  const playerImg = new Image(); playerImg.src = "player.png"; 
+  const zombieImg = new Image(); zombieImg.src = "zombie.png"; 
+  const medkitImg = new Image(); medkitImg.src = "medkit.webp"; 
+  const ammoImg = new Image(); ammoImg.src = "ammo box.png"; 
+
+  function rand(min,max){return Math.random()*(max-min)+min}
+
+  function init(){
+    player={x:W/2,y:H/2,r:22,hp:100,maxHp:100,ammo:20,maxAmmo:20,angle:0,vx:0,vy:0,animTime:0};
+    bullets=[]; enemies=[]; pickups=[]; particles=[];
+    score=0; wave=1; zombiesToSpawn=5; spawnTimer=0; spawnInterval=900;
+    running=true; gameOver=false; lastTime=0; dashCooldown=0; recoil=0;
+    updateUI();
+  }
+
+  function updateUI(){
+    scoreEl.textContent=score;
+    hpEl.textContent=Math.max(0,Math.floor(player.hp));
+    ammoEl.textContent=player.ammo;
+    waveEl.textContent=wave;
+    zcountEl.textContent=enemies.length+zombiesToSpawn;
+  }
+
+  function shoot(){
+    if(player.ammo<=0)return;
+    player.ammo--;
+    const angle=Math.atan2(mouse.y-player.y,mouse.x-player.x);
+    bullets.push({x:player.x,y:player.y,vx:Math.cos(angle)*10,vy:Math.sin(angle)*10,life:100});
+    recoil=5;
+    player.animTime = 0.3; // recoil animation
+    spawnParticles(player.x+Math.cos(angle)*18,player.y+Math.sin(angle)*18,'muzzle',10);
+    updateUI();
+  }
+
+  function spawnParticles(x,y,type,count){
+    for(let i=0;i<count;i++){
+      const ang=Math.random()*Math.PI*2;
+      const spd=Math.random()*2+1;
+      particles.push({
+        x,y,vx:Math.cos(ang)*spd,vy:Math.sin(ang)*spd,life:Math.random()*500+200,
+        color:type==='muzzle'?'#ffdd88':(type==='blood'?'#ff3333':'#ccc')
+      });
+    }
+  }
+
+  function dash(){
+    if(dashCooldown<=0){
+      const a=Math.atan2(mouse.y-player.y,mouse.x-player.x);
+      player.vx+=Math.cos(a)*10;
+      player.vy+=Math.sin(a)*10;
+      dashCooldown=1.5;
+      spawnParticles(player.x,player.y,'dust',25);
+    }
+  }
+
+  function spawnZombie(){
+    const edge=Math.floor(rand(0,4));
+    let x,y;
+    if(edge===0){x=rand(-50,0);y=rand(0,H)}
+    if(edge===1){x=rand(W,W+50);y=rand(0,H)}
+    if(edge===2){x=rand(0,W);y=rand(-50,0)}
+    if(edge===3){x=rand(0,W);y=rand(H,H+50)}
+    const spd=rand(0.5,1)+(wave-1)*0.05;
+    enemies.push({x,y,r:20,spd,hp:20+(wave-1)*5,wobble:rand(0,Math.PI*2),hit:0});
+  }
+
+  function spawnPickup(){
+    pickups.push({x:rand(60,W-60),y:rand(60,H-60),type:Math.random()<0.5?'med':'ammo',ttl:20000,anim:rand(0,Math.PI*2)});
+  }
+
+  function update(dt){
+    if(!running)return;
+    let mvx=0,mvy=0;
+    if(keys['w']||keys['ArrowUp'])mvy--;
+    if(keys['s']||keys['ArrowDown'])mvy++;
+    if(keys['a']||keys['ArrowLeft'])mvx--;
+    if(keys['d']||keys['ArrowRight'])mvx++;
+    if(keys[' ']&&dashCooldown<=0)dash();
+    const mag=Math.hypot(mvx,mvy)||1;
+    const accel=0.25,fric=0.88;
+    player.vx+=(mvx/mag*2.8-player.vx)*accel;
+    player.vy+=(mvy/mag*2.8-player.vy)*accel;
+    player.vx*=fric;player.vy*=fric;
+    player.x+=player.vx*dt*60;player.y+=player.vy*dt*60;
+    player.angle=Math.atan2(mouse.y-player.y,mouse.x-player.x);
+    dashCooldown-=dt;
+    if(mouse.down && player.ammo>0)shoot();
+    recoil=Math.max(0,recoil-0.5);
+    player.animTime=Math.max(0,player.animTime-dt);
+    bullets.forEach(b=>{b.x+=b.vx*dt*60;b.y+=b.vy*dt*60;b.life--;});
+    bullets=bullets.filter(b=>b.life>0);
+    spawnTimer+=dt*1000;
+    if(spawnTimer>spawnInterval&&zombiesToSpawn>0){spawnZombie();spawnTimer=0;zombiesToSpawn--;}
+    enemies.forEach(e=>{
+      const dx=player.x-e.x,dy=player.y-e.y;
+      const a=Math.atan2(dy,dx);
+      e.x+=Math.cos(a)*e.spd*dt*60;
+      e.y+=Math.sin(a)*e.spd*dt*60;
+      e.wobble+=0.1;
+      if(Math.hypot(dx,dy)<player.r+e.r){player.hp-=8*dt;}
+      if(e.hit>0)e.hit-=dt*1000;
+    });
+    bullets.forEach(b=>{
+      enemies.forEach(e=>{
+        if(Math.hypot(b.x-e.x,b.y-e.y)<e.r+5){
+          e.hp-=10;b.life=0;score+=10;e.hit=150;
+          spawnParticles(e.x,e.y,'blood',15);
+        }
+      });
+    });
+    enemies=enemies.filter(e=>e.hp>0);
+    pickups.forEach(p=>{
+      p.ttl-=dt*1000;
+      p.anim+=dt*4;
+      if(Math.hypot(p.x-player.x,p.y-player.y)<player.r+12){
+        if(p.type==='med'){player.hp=Math.min(player.maxHp,player.hp+30);}
+        else{player.ammo=Math.min(player.maxAmmo,player.ammo+10);}
+        p.ttl=-1;
+      }
+    });
+    pickups=pickups.filter(p=>p.ttl>0);
+    particles.forEach(p=>{p.x+=p.vx;p.y+=p.vy;p.life-=dt*1000;});
+    particles=particles.filter(p=>p.life>0);
+    backgroundPulse+=dt*0.8;
+    if(zombiesToSpawn<=0&&enemies.length===0){
+      wave++;zombiesToSpawn=5+Math.floor(wave*1.8);
+      spawnInterval=Math.max(350,spawnInterval-30);
+      for(let i=0;i<2;i++)spawnPickup();
+    }
+    if(player.hp<=0){running=false;gameOver=true;}
+    updateUI();
+  }
+
+  function draw(){
+    const flicker = Math.sin(backgroundPulse)*0.03 + 0.97;
+    ctx.fillStyle=`rgba(0,0,0,${flicker})`;
+    ctx.fillRect(0,0,W,H);
+
+    particles.forEach(p=>{
+      ctx.fillStyle=p.color;
+      ctx.globalAlpha=p.life/500;
+      ctx.beginPath();ctx.arc(p.x,p.y,2,0,Math.PI*2);ctx.fill();
+      ctx.globalAlpha=1;
+    });
+
+    pickups.forEach(p=>{
+      const img=p.type==='med'?medkitImg:ammoImg;
+      const bounce=Math.sin(p.anim)*5;
+      ctx.globalAlpha=Math.max(0.4,Math.sin(Date.now()/300)*0.3+0.7);
+      ctx.drawImage(img,p.x-12,p.y-12-bounce,24,24);
+      ctx.globalAlpha=1;
+    });
+
+    if(player){
+      ctx.save();
+      ctx.translate(player.x+rand(-recoil,recoil),player.y+rand(-recoil,recoil));
+      ctx.rotate(player.angle);
+      const scale = 1 + Math.sin(Date.now()/200)*0.05 + player.animTime*0.4; // breathing + recoil
+      ctx.scale(scale,scale);
+      ctx.drawImage(playerImg,-25,-25,50,50);
+      ctx.restore();
+    }
+
+    enemies.forEach(e=>{
+      ctx.save();
+      ctx.translate(e.x,e.y+Math.sin(Date.now()/200+e.wobble)*3); // zombie bobbing
+      ctx.rotate(Math.sin(Date.now()/180 + e.wobble)*0.2);
+      ctx.globalAlpha=e.hit>0?0.6:1;
+      ctx.drawImage(zombieImg,-22,-22,44,44);
+      ctx.globalAlpha=1;
+      ctx.restore();
+    });
+
+    bullets.forEach(b=>{
+      ctx.fillStyle='yellow';
+      ctx.beginPath();ctx.arc(b.x,b.y,3,0,Math.PI*2);ctx.fill();
+    });
+
+    ctx.strokeStyle='#ff4444';ctx.lineWidth=2;
+    ctx.beginPath();
+    ctx.moveTo(mouse.x-8,mouse.y);ctx.lineTo(mouse.x+8,mouse.y);
+    ctx.moveTo(mouse.x,mouse.y-8);ctx.lineTo(mouse.x,mouse.y+8);ctx.stroke();
+
+    if(!running){
+      ctx.fillStyle='rgba(0,0,0,0.7)';ctx.fillRect(0,0,W,H);
+      ctx.fillStyle='red';ctx.font='bold 40px Inter';ctx.textAlign='center';
+      ctx.fillText(gameOver?'💀 YOU DIED 💀':'PAUSED',W/2,H/2);
+      ctx.font='20px Inter';ctx.fillStyle='white';
+      ctx.fillText('Click Start to try again...',W/2,H/2+40);
+    }
+  }
+
+  function loop(ts){
+    if(!lastTime)lastTime=ts;
+    const dt=Math.min(0.033,(ts-lastTime)/1000);
+    lastTime=ts;update(dt);draw();
+    requestAnimationFrame(loop);
+  }
+
+  canvas.addEventListener('mousemove',e=>{
+    const rect=canvas.getBoundingClientRect();
+    mouse.x=(e.clientX-rect.left)*(canvas.width/rect.width);
+    mouse.y=(e.clientY-rect.top)*(canvas.height/rect.height);
+  });
+  canvas.addEventListener('mousedown',()=>{mouse.down=true;shoot();});
+  window.addEventListener('mouseup',()=>{mouse.down=false;});
+  window.addEventListener('keydown',e=>{
+    keys[e.key]=true;
+    if(e.key==='r'||e.key==='R')player.ammo=player.maxAmmo;
+  });
+  window.addEventListener('keyup',e=>{keys[e.key]=false;});
+  startBtn.addEventListener('click',()=>{init();});
+  draw();requestAnimationFrame(loop);
+};
+</script>
+</body>
+</html>
